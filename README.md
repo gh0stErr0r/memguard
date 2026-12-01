@@ -5,7 +5,9 @@
     Software enclave for storage of sensitive information in memory, hardened with Go <code>runtime/secret</code> and modern AEAD cryptography.
     <br><br>
     <a href="https://github.com/gh0stErr0r/memguard/actions/workflows/ci.yml">
-      <img src="https://github.com/gh0stErr0r/memguard/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+      <img src="https://github.com/gh0stErr0r/memguard/actions/workflows/ci.yml/badge.svg" alt="CI">
+    </a>
+
     <a href="https://pkg.go.dev/github.com/gh0stErr0r/memguard">
       <img src="https://pkg.go.dev/badge/github.com/gh0stErr0r/memguard.svg" alt="Go Reference"></a>
   </p>
