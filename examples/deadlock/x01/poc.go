@@ -9,7 +9,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/awnumar/memguard"
+	"github.com/gh0stErr0r/memguard"
 	"lukechampine.com/frand"
 )
 

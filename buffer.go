@@ -2,11 +2,16 @@ package memguard
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"os"
+	"runtime/secret"
 	"unsafe"
 
-	"github.com/awnumar/memguard/core"
+	"github.com/gh0stErr0r/memguard/core"
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/term"
 )
 
 /*
@@ -52,8 +57,10 @@ func NewBufferFromBytes(src []byte) *LockedBuffer {
 		return b
 	}
 
-	// Move the data over.
-	b.Move(src)
+	secret.Do(func() {
+		// Move the data over.
+		b.Move(src)
+	})
 
 	// Make the buffer immutable.
 	b.Freeze()
@@ -227,6 +234,76 @@ func NewBufferRandom(size int) *LockedBuffer {
 	return b
 }
 
+/*
+NewBufferFromTerminal reads a password from the terminal without echoing it to the screen, storing it directly inside an immutable LockedBuffer.
+*/
+func NewBufferFromTerminal(prompt string) (*LockedBuffer, error) {
+	if prompt != "" {
+		fmt.Print(prompt)
+	}
+
+	fd := int(os.Stdin.Fd())
+	raw, err := term.ReadPassword(fd)
+	if prompt != "" {
+		fmt.Println()
+	}
+	if err != nil {
+		return newNullBuffer(), err
+	}
+
+	if len(raw) == 0 {
+		return newNullBuffer(), nil
+	}
+
+	b := NewBuffer(len(raw))
+	if b.Size() == 0 {
+		core.Wipe(raw)
+		return b, nil
+	}
+
+	secret.Do(func() {
+		b.Move(raw)
+	})
+
+	b.Freeze()
+	return b, nil
+}
+
+/*
+DeriveKey derives a cryptographic key of keyLen bytes from the LockedBuffer's contents using Argon2id, returning it inside a new immutable LockedBuffer.
+*/
+func (b *LockedBuffer) DeriveKey(salt []byte, time, memory uint32, threads uint8, keyLen uint32) (*LockedBuffer, error) {
+	if !b.IsAlive() {
+		return nil, core.ErrBufferExpired
+	}
+	if keyLen < 1 {
+		return nil, errors.New("<memguard::DeriveKey> key length must be greater than zero")
+	}
+
+	b.RLock()
+	defer b.RUnlock()
+
+	out := NewBuffer(int(keyLen))
+	if out.Size() == 0 {
+		return out, errors.New("<memguard::DeriveKey> failed to allocate output buffer")
+	}
+
+	secret.Do(func() {
+		derived := argon2.IDKey(b.Bytes(), salt, time, memory, threads, keyLen)
+		out.Move(derived)
+	})
+
+	out.Freeze()
+	return out, nil
+}
+
+/*
+DeriveKeyDefault derives a 32-byte key using Argon2id with OWASP recommended parameters (time=1, memory=64MB, threads=4).
+*/
+func (b *LockedBuffer) DeriveKeyDefault(salt []byte) (*LockedBuffer, error) {
+	return b.DeriveKey(salt, 1, 64*1024, 4, 32)
+}
+
 // Freeze makes a LockedBuffer's memory immutable. The call can be reversed with Melt.
 func (b *LockedBuffer) Freeze() {
 	b.Buffer.Freeze()
@@ -271,7 +348,9 @@ func (b *LockedBuffer) CopyAt(offset int, src []byte) {
 	b.Lock()
 	defer b.Unlock()
 
-	core.Copy(b.Bytes()[offset:], src)
+	secret.Do(func() {
+		core.Copy(b.Bytes()[offset:], src)
+	})
 }
 
 /*
@@ -292,7 +371,9 @@ func (b *LockedBuffer) MoveAt(offset int, src []byte) {
 	b.Lock()
 	defer b.Unlock()
 
-	core.Move(b.Bytes()[offset:], src)
+	secret.Do(func() {
+		core.Move(b.Bytes()[offset:], src)
+	})
 }
 
 /*
@@ -355,7 +436,11 @@ func (b *LockedBuffer) EqualTo(buf []byte) bool {
 	b.RLock()
 	defer b.RUnlock()
 
-	return core.Equal(b.Bytes(), buf)
+	var eq bool
+	secret.Do(func() {
+		eq = core.Equal(b.Bytes(), buf)
+	})
+	return eq
 }
 
 /*

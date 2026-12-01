@@ -5,14 +5,14 @@ import (
 	"crypto/subtle"
 	"errors"
 	"runtime"
-	"unsafe"
+	"runtime/secret"
 
 	"golang.org/x/crypto/blake2b"
-	"golang.org/x/crypto/nacl/secretbox"
+	"golang.org/x/crypto/chacha20poly1305"
 )
 
 // Overhead is the size by which the ciphertext exceeds the plaintext.
-const Overhead int = secretbox.Overhead + 24 // auth + nonce
+const Overhead int = chacha20poly1305.Overhead + chacha20poly1305.NonceSizeX // auth (16) + nonce (24)
 
 // ErrInvalidKeyLength is returned when attempting to encrypt or decrypt with a key that is not exactly 32 bytes in size.
 var ErrInvalidKeyLength = errors.New("<memguard::core::ErrInvalidKeyLength> key must be exactly 32 bytes")
@@ -26,21 +26,29 @@ var ErrDecryptionFailed = errors.New("<memguard::core::ErrDecryptionFailed> decr
 // Encrypt takes a plaintext message and a 32 byte key and returns an authenticated ciphertext.
 func Encrypt(plaintext, key []byte) ([]byte, error) {
 	// Check the length of the key is correct.
-	if len(key) != 32 {
+	if len(key) != chacha20poly1305.KeySize {
 		return nil, ErrInvalidKeyLength
 	}
 
-	// Get a reference to the key's underlying array without making a copy.
-	k := (*[32]byte)(unsafe.Pointer(&key[0]))
+	var ciphertext []byte
+	secret.Do(func() {
+		// Initialize XChaCha20-Poly1305 AEAD cipher.
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			Panic(err)
+		}
 
-	// Allocate space for and generate a nonce value.
-	var nonce [24]byte
-	if err := Scramble(nonce[:]); err != nil {
-		Panic(err)
-	}
+		// Allocate space for and generate a nonce value.
+		var nonce [chacha20poly1305.NonceSizeX]byte
+		if err := Scramble(nonce[:]); err != nil {
+			Panic(err)
+		}
 
-	// Encrypt m and return the result.
-	return secretbox.Seal(nonce[:], plaintext, &nonce, k), nil
+		// Encrypt plaintext and append the result to nonce.
+		ciphertext = aead.Seal(nonce[:], nonce[:], plaintext, nil)
+	})
+
+	return ciphertext, nil
 }
 
 /*
@@ -52,7 +60,7 @@ The size of the decrypted data is returned.
 */
 func Decrypt(ciphertext, key []byte, output []byte) (int, error) {
 	// Check the length of the key is correct.
-	if len(key) != 32 {
+	if len(key) != chacha20poly1305.KeySize {
 		return 0, ErrInvalidKeyLength
 	}
 
@@ -61,18 +69,33 @@ func Decrypt(ciphertext, key []byte, output []byte) (int, error) {
 		return 0, ErrBufferTooSmall
 	}
 
-	// Get a reference to the key's underlying array without making a copy.
-	k := (*[32]byte)(unsafe.Pointer(&key[0]))
+	var (
+		n  int
+		ok bool
+	)
 
-	// Retrieve and store the nonce value.
-	var nonce [24]byte
-	Copy(nonce[:], ciphertext[:24])
+	secret.Do(func() {
+		// Initialize XChaCha20-Poly1305 AEAD cipher.
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			Panic(err)
+		}
 
-	// Decrypt and return the result.
-	m, ok := secretbox.Open(nil, ciphertext[24:], &nonce, k)
-	if ok { // Decryption successful.
-		Move(output[:cap(output)], m) // Move plaintext to given output buffer.
-		return len(m), nil            // Return length of decrypted plaintext.
+		// Extract nonce and encrypted payload.
+		nonce := ciphertext[:chacha20poly1305.NonceSizeX]
+		encryptedData := ciphertext[chacha20poly1305.NonceSizeX:]
+
+		// Decrypt and authenticate the ciphertext.
+		m, err := aead.Open(nil, nonce, encryptedData, nil)
+		if err == nil { // Decryption successful.
+			Move(output[:cap(output)], m) // Move plaintext to given output buffer.
+			n = len(m)                    // Store length of decrypted plaintext.
+			ok = true
+		}
+	})
+
+	if ok {
+		return n, nil // Return length of decrypted plaintext.
 	}
 
 	// Decryption unsuccessful. Either the key was wrong or the authentication failed.
@@ -81,8 +104,13 @@ func Decrypt(ciphertext, key []byte, output []byte) (int, error) {
 
 // Hash implements a cryptographic hash function using Blake2b.
 func Hash(b []byte) []byte {
-	h := blake2b.Sum256(b)
-	return h[:]
+	var res []byte
+	secret.Do(func() {
+		h := blake2b.Sum256(b)
+		res = make([]byte, len(h))
+		copy(res, h[:])
+	})
+	return res
 }
 
 // Scramble fills a given buffer with cryptographically-secure random bytes.
@@ -98,13 +126,11 @@ func Scramble(buf []byte) error {
 
 // Wipe takes a buffer and wipes it with zeroes.
 func Wipe(buf []byte) {
-	for i := range buf {
-		buf[i] = 0
-	}
+	clear(buf)
 
 	// This should keep buf's backing array live and thus prevent dead store
 	// elimination, according to discussion at
-	// https://github.com/golang/go/issues/33325 .
+	// https://github.com .
 	runtime.KeepAlive(buf)
 }
 

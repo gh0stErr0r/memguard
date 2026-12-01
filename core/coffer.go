@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"runtime/secret"
 	"sync"
 	"time"
 )
@@ -54,21 +55,26 @@ func (s *Coffer) Init() error {
 		return ErrCofferExpired
 	}
 
-	if err := Scramble(s.left.Data()); err != nil {
-		return err
-	}
-	if err := Scramble(s.right.Data()); err != nil {
-		return err
-	}
+	var opErr error
+	secret.Do(func() {
+		if err := Scramble(s.left.Data()); err != nil {
+			opErr = err
+			return
+		}
+		if err := Scramble(s.right.Data()); err != nil {
+			opErr = err
+			return
+		}
 
-	// left = left XOR hash(right)
-	hr := Hash(s.right.Data())
-	for i := range hr {
-		s.left.Data()[i] ^= hr[i]
-	}
-	Wipe(hr)
+		// left = left XOR hash(right)
+		hr := Hash(s.right.Data())
+		for i := range hr {
+			s.left.Data()[i] ^= hr[i]
+		}
+		Wipe(hr)
+	})
 
-	return nil
+	return opErr
 }
 
 /*
@@ -82,13 +88,15 @@ func (s *Coffer) View() (*Buffer, error) {
 	}
 	b, _ := NewBuffer(32)
 
-	// data = hash(right) XOR left
-	h := Hash(s.right.Data())
+	secret.Do(func() {
+		// data = hash(right) XOR left
+		h := Hash(s.right.Data())
 
-	for i := range b.Data() {
-		b.Data()[i] = h[i] ^ s.left.Data()[i]
-	}
-	Wipe(h)
+		for i := range b.Data() {
+			b.Data()[i] = h[i] ^ s.left.Data()[i]
+		}
+		Wipe(h)
+	})
 
 	return b, nil
 }
@@ -103,26 +111,31 @@ func (s *Coffer) Rekey() error {
 		return ErrCofferExpired
 	}
 
-	if err := Scramble(s.rand.Data()); err != nil {
-		return err
-	}
+	var opErr error
+	secret.Do(func() {
+		if err := Scramble(s.rand.Data()); err != nil {
+			opErr = err
+			return
+		}
 
-	// Hash the current right partition for later.
-	hashRightCurrent := Hash(s.right.Data())
+		// Hash the current right partition for later.
+		hashRightCurrent := Hash(s.right.Data())
 
-	// new_right = current_right XOR buf32
-	for i := range s.right.Data() {
-		s.right.Data()[i] ^= s.rand.Data()[i]
-	}
+		// new_right = current_right XOR buf32
+		for i := range s.right.Data() {
+			s.right.Data()[i] ^= s.rand.Data()[i]
+		}
 
-	// new_left = current_left XOR hash(current_right) XOR hash(new_right)
-	hashRightNew := Hash(s.right.Data())
-	for i := range s.left.Data() {
-		s.left.Data()[i] ^= hashRightCurrent[i] ^ hashRightNew[i]
-	}
-	Wipe(hashRightNew)
+		// new_left = current_left XOR hash(current_right) XOR hash(new_right)
+		hashRightNew := Hash(s.right.Data())
+		for i := range s.left.Data() {
+			s.left.Data()[i] ^= hashRightCurrent[i] ^ hashRightNew[i]
+		}
+		Wipe(hashRightCurrent)
+		Wipe(hashRightNew)
+	})
 
-	return nil
+	return opErr
 }
 
 /*

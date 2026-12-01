@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/awnumar/memguard/core"
+	"github.com/gh0stErr0r/memguard/core"
 )
 
 var (

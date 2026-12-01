@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/awnumar/memguard"
+	"github.com/gh0stErr0r/memguard"
 )
 
 func TestByteArray10(t *testing.T) {
