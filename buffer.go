@@ -243,29 +243,48 @@ func NewBufferFromTerminal(prompt string) (*LockedBuffer, error) {
 	}
 
 	fd := int(os.Stdin.Fd())
-	raw, err := term.ReadPassword(fd)
-	if prompt != "" {
-		fmt.Println()
-	}
-	if err != nil {
-		return newNullBuffer(), err
-	}
-
-	if len(raw) == 0 {
-		return newNullBuffer(), nil
-	}
-
-	b := NewBuffer(len(raw))
-	if b.Size() == 0 {
-		core.Wipe(raw)
-		return b, nil
-	}
+	var (
+		b       *LockedBuffer
+		readErr error
+	)
 
 	secret.Do(func() {
+		raw, err := term.ReadPassword(fd)
+		if err != nil {
+			readErr = err
+			return
+		}
+
+		if len(raw) == 0 {
+			b = newNullBuffer()
+			return
+		}
+
+		b = NewBuffer(len(raw))
+		if b.Size() == 0 {
+			core.Wipe(raw)
+			return
+		}
+
 		b.Move(raw)
 	})
 
-	b.Freeze()
+	if prompt != "" {
+		fmt.Println()
+	}
+
+	if readErr != nil {
+		return newNullBuffer(), readErr
+	}
+
+	if b == nil {
+		return newNullBuffer(), nil
+	}
+
+	if b.Size() > 0 {
+		b.Freeze()
+	}
+
 	return b, nil
 }
 
